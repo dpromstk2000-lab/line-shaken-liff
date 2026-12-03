@@ -53,3 +53,20 @@ html[data-car-r1-demo="1"] .top-actions button[onclick="openBiz8TestDataCleanup(
 .car-r1-cell.car-r1-sat{background:#f1f5ff;color:#1d4ed8}
 .car-r1-cell.car-r1-sun{background:#fff3f2;color:#a32323}
 .car-r1-cell.car-r1-has{border-color:#39856c;border-width:2px}
+
+/* R1B: desktop sidebar participates in normal document flow (no clipping by viewport or sticky layer). */
+#sidebar.sidebar{box-sizing:border-box;display:flex;flex-direction:column;min-height:0}
+#sidebar.sidebar>.brand,#sidebar.sidebar>.nav,#sidebar.sidebar>.side-footer{flex:none;min-height:0}
+#sidebar.sidebar>.brand{padding:16px 18px}
+#sidebar.sidebar>.nav{display:block;height:auto;max-height:none;overflow:visible;padding:8px 12px}
+#sidebar.sidebar>.nav>button{display:block;position:relative;width:100%;min-height:44px;height:auto;margin:0 0 3px;white-space:normal;line-height:1.4;text-align:left;visibility:visible;opacity:1}
+#sidebar.sidebar>.side-footer{padding:10px 14px;margin-top:auto;overflow:visible}
+#sidebar .car-r1-guides{margin-top:6px;gap:4px}
+@media(min-width:981px){
+ .app{display:grid;grid-template-columns:260px minmax(0,1fr);align-items:stretch;min-height:100vh;overflow:visible;background:var(--bg)}
+ .app>#sidebar.sidebar{position:relative!important;inset:auto!important;top:auto!important;left:auto!important;bottom:auto!important;transform:none!important;width:260px;height:auto!important;max-height:none!important;min-height:100%;align-self:stretch;overflow:visible!important;clip-path:none;contain:none;z-index:auto}
+ .app>.main{width:100%;margin-left:0;min-width:0;max-width:none}
+}
+@media(max-width:980px){
+ #sidebar.sidebar{position:fixed;inset:0 auto 0 0;width:min(260px,90vw);height:auto;max-height:100dvh;overflow-y:auto;overflow-x:hidden;z-index:10001}
+}
