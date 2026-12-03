@@ -1,0 +1,182 @@
+name: DPRO CAR_SERVICE R1A sidebar and calendar (verified only)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dpro-car-service-brushup-r1a.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: dpro-car-service-brushup-r1
+  cancel-in-progress: false
+jobs:
+  brushup:
+    if: github.repository == 'dpromstk2000-lab/line-shaken-liff' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Guard reviewed sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:dashboard.html)" = e40fca1ffacd896f37c9949b48b7f30ff1b17efe
+          test "$(git rev-parse HEAD:car-service-brushup-r1.css)" = 68cae1a0bbca39142442e64570905ac77e080acb
+          test "$(git rev-parse HEAD:car-service-brushup-r1.js)" = 3e2a5e8fc4e889d2e9fd270a31f709030bc8855e
+          echo 'Reviewed sources match.'
+      - name: Install isolated browser QA dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Apply patch and test before publishing
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          cat > "$work/patch.py" <<'DPRO_R1A_EOF'
+          from pathlib import Path
+
+          def replace_once(s,a,b):
+              assert s.count(a)==1, (a,s.count(a))
+              return s.replace(a,b,1)
+
+          def patch_dashboard(s):
+              s=replace_once(s,'const to = addDays(today, 30);\n\n      document.getElementById("reservationFrom").value = dateYmd(today);\n      document.getElementById("reservationTo").value = dateYmd(to);','const first = new Date(today.getFullYear(), today.getMonth(), 1);\n      const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);\n\n      document.getElementById("reservationFrom").value = dateYmd(first);\n      document.getElementById("reservationTo").value = dateYmd(last);')
+              return replace_once(replace_once(s,'car-service-brushup-r1.css?v=20261203-R1','car-service-brushup-r1.css?v=20261203-R1A'),'car-service-brushup-r1.js?v=20261203-R1','car-service-brushup-r1.js?v=20261203-R1A')
+          CSS='''
+          /* R1A: sidebar is a full-height layout column; never shrink navigation rows. */
+          #embed-demo-banner{position:relative!important;top:auto!important}
+          #sidebar.sidebar{box-sizing:border-box;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;min-height:0}
+          #sidebar .brand,#sidebar .nav,#sidebar .side-footer{flex:0 0 auto}
+          #sidebar .nav{grid-auto-rows:minmax(44px,auto);align-content:start;gap:4px;padding:10px 12px}
+          #sidebar .nav button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+          #sidebar .side-footer{margin-top:auto}
+          @media(min-width:981px){
+           .app{align-items:flex-start;background:linear-gradient(to right,var(--side) 0 260px,var(--bg) 260px)}
+           #sidebar.sidebar{position:sticky;inset:auto;top:0;width:260px;height:100vh;height:100dvh;flex:0 0 260px;align-self:flex-start;transform:none}
+           .app>.main{margin-left:0;flex:1 1 auto;min-width:0;width:calc(100% - 260px)}
+           .app>.main>.topbar{z-index:10}
+          }
+          @media(max-width:980px){#sidebar.sidebar{position:fixed;inset:0 auto 0 0;height:100vh;height:100dvh;z-index:10001}}
+          .car-r1-cell.car-r1-sat{background:#f1f5ff;color:#1d4ed8}
+          .car-r1-cell.car-r1-sun{background:#fff3f2;color:#a32323}
+          .car-r1-cell.car-r1-has{border-color:#39856c;border-width:2px}
+          '''
+          def patch_js(s):
+              s=replace_once(s,"if(key===ymd(today()))cell.classList.add('car-r1-today');if(count)","if(d.getDay()===6)cell.classList.add('car-r1-sat');if(d.getDay()===0)cell.classList.add('car-r1-sun');if(key===ymd(today()))cell.classList.add('car-r1-today');if(count)")
+              return s
+          if __name__=='__main__':
+              paths=[Path('dashboard.html'),Path('car-service-brushup-r1.css'),Path('car-service-brushup-r1.js')]
+              outputs=[]
+              for p,fn in zip(paths,[patch_dashboard,lambda s:s+CSS,patch_js]):
+                  raw=p.read_bytes().decode(); crlf='\r\n' in raw;out=fn(raw.replace('\r\n','\n'));outputs.append(out.replace('\n','\r\n') if crlf else out)
+              for p,s in zip(paths,outputs):p.write_bytes(s.encode())
+          DPRO_R1A_EOF
+          cat > "$work/browser_qa.py" <<'DPRO_R1A_EOF'
+          import os, sys, mimetypes
+          from urllib.parse import urlsplit, unquote
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          root=Path(sys.argv[1] if len(sys.argv)>1 else '.').resolve()
+          base='https://dpro-car-fixture.invalid'
+          with sync_playwright() as p:
+              kwargs={'headless':True,'args':['--no-sandbox']}
+              if os.environ.get('CHROMIUM_PATH'): kwargs['executable_path']=os.environ['CHROMIUM_PATH']
+              b=p.chromium.launch(**kwargs)
+              ctx=b.new_context(viewport={'width':1366,'height':900},timezone_id='Asia/Tokyo')
+              # Block every external request. No live API or LINE traffic is permitted.
+              def serve(route):
+                  if not route.request.url.startswith(base+'/'): return route.abort()
+                  path=(root/unquote(urlsplit(route.request.url).path).lstrip('/')).resolve()
+                  if not path.is_relative_to(root) or not path.is_file(): return route.fulfill(status=404,body='Not found')
+                  route.fulfill(status=200,body=path.read_bytes(),content_type=mimetypes.guess_type(path)[0] or 'application/octet-stream')
+              ctx.route('**/*',serve)
+              page=ctx.new_page()
+              page.goto(base+'/dashboard.html?embed_demo=1',wait_until='domcontentloaded')
+              page.wait_for_selector('#car-r1-calendar',state='attached')
+              page.wait_for_load_state('load')
+              page.evaluate('''() => {
+                ensureCustomersLoaded=async()=>{};
+                searchReservationCustomers=()=>{};
+                api=async(path)=>{if(!path.startsWith('/api/reservations?'))return {};const u=new URL(path,'https://fixture.invalid');const a=u.searchParams.get('from'),z=u.searchParams.get('to');return {reservations:[{id:'fixture-1',reservation_date:a,reservation_time:'09:00',status:'入庫予定',work_type:'車検',customer:{name:'検証用'},vehicle:{car_name:'検証車'}},{id:'fixture-2',reservation_date:a,reservation_time:'10:00',status:'入庫予定',work_type:'点検',customer:{name:'検証用'},vehicle:{car_name:'検証車'}}].filter(r=>r.reservation_date<=z)};};
+                document.getElementById('reservationListFilter').value='all';
+                document.getElementById('reservationChannelFilter').value='all';
+                switchTab('reservations');
+              }''')
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              cal=page.locator('#car-r1-calendar')
+              # Initial range is the calendar month; verify all sidebar routes, not just guide DOM existence.
+              assert page.evaluate("""() => { const f=document.getElementById('reservationFrom').value,t=document.getElementById('reservationTo').value;const [y,m]=f.split('-').map(Number);return f.endsWith('-01')&&t===f.slice(0,8)+String(new Date(y,m,0).getDate()).padStart(2,'0'); }""")
+              assert cal.get_by_role('button',name='月',exact=True).get_attribute('aria-pressed')=='true'
+              menu=page.locator('#sidebar .nav button')
+              assert menu.count()==9
+              for width,height in [(1920,900),(1742,864),(1366,768),(1024,600)]:
+                  page.set_viewport_size({'width':width,'height':height})
+                  for item in menu.all():
+                      item.scroll_into_view_if_needed()
+                      assert item.is_visible()
+                      assert item.evaluate("e=>{const r=e.getBoundingClientRect(),s=e.closest('#sidebar').getBoundingClientRect();return r.width>0&&r.height>=40&&r.top>=Math.max(0,s.top)-2&&r.bottom<=Math.min(innerHeight,s.bottom)+2&&r.left>=s.left&&r.right<=s.right+2}")
+                      assert item.evaluate("e=>{let r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}")
+                  assert page.locator('#sidebar').evaluate('e=>e.getBoundingClientRect().height>=innerHeight-2')
+              page.set_viewport_size({'width':1366,'height':900})
+              page.locator('#sidebar').evaluate('e=>e.scrollTop=0')
+              assert cal.locator('.car-r1-sat').count()>=4 and cal.locator('.car-r1-sun').count()>=4
+              print('PASS: initial calendar month, nine menu items visible and reachable at four desktop sizes, weekend distinction')
+
+              cal.get_by_role('button',name='月',exact=True).click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length>=28 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              assert cal.locator('.car-r1-cell').count()<=31
+              assert cal.locator('.car-r1-cell').first.inner_text().endswith('2件')
+              assert page.locator('#reservationTableBody tr').count()==2
+              cal.get_by_role('button',name='週',exact=True).click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length===7 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              cal.locator('.car-r1-cell').first.click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length===1 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              assert page.locator('#reservationFrom').input_value()==page.locator('#reservationTo').input_value()
+              page.evaluate("document.getElementById('reservationListFilter').value='completed';renderReservations(reservationsCache)")
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('0 件')")
+              page.evaluate("api=async()=>{throw Error('fixture offline')};loadReservations()")
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('取得できませんでした')")
+              assert cal.locator('.car-r1-cell').count()==0
+              page.locator('#car-r1-back').click()
+              assert page.locator('#section-today').evaluate("e=>e.classList.contains('active')")
+              page.wait_for_function("document.querySelector('.car-r1-guides #dpro-tutorial-launcher') && document.querySelector('.car-r1-guides #dpro-tutorial-guide-center-entry')")
+              assert page.locator('#car-r1-back').is_hidden()
+              page.set_viewport_size({'width':390,'height':844})
+              page.evaluate("switchTab('reservations')")
+              assert cal.is_visible()
+              assert cal.evaluate('e=>e.getBoundingClientRect().width<=window.innerWidth')
+              # Verify navigation in a separate page; external requests remain blocked.
+              p2=ctx.new_page();p2.goto(base+'/dashboard.html?embed_demo=1',wait_until='domcontentloaded')
+              p2.evaluate('openIpadDashboard()');p2.wait_for_url('**/owner-ipad.html?**')
+              assert 'embed_demo=1' in p2.url
+              p2.wait_for_load_state('load');p2.evaluate('setupReturnUrl();goBackToPc()');p2.wait_for_url('**/dashboard.html?**')
+              assert 'embed_demo=1' in p2.url
+              p2.goto(base+'/owner-ipad.html?embed_demo=1&return=https%3A%2F%2Fexample.invalid',wait_until='load');p2.evaluate('setupReturnUrl();goBackToPc()');p2.wait_for_url('**/dashboard.html?**');assert 'embed_demo=1' in p2.url
+              print('PASS: month/week/day, row-count consistency, filter, failure, back, guide, mobile width, demo round-trip and external return rejection (fixture API; no live requests)')
+              b.close()
+
+          DPRO_R1A_EOF
+          python "$work/patch.py"
+          node --check car-service-brushup-r1.js
+          python "$work/browser_qa.py" .
+          git diff --check
+          git add -- dashboard.html car-service-brushup-r1.css car-service-brushup-r1.js
+          test "$(git diff --cached --name-only | sort)" = "$(printf '%s\n' car-service-brushup-r1.css car-service-brushup-r1.js dashboard.html | sort)"
+          git diff --cached --check
+      - name: Publish reviewed frontend only (no force push)
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'CAR_SERVICE R1A restore sidebar visibility and calendar month'
+          git push origin HEAD:main
+      - name: Request existing GitHub Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
