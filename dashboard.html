@@ -2486,8 +2486,8 @@
   <link rel="stylesheet" href="dpro-tutorial-car-service.css?v=R4-20260829">
 <link rel="stylesheet" href="dpro-car-ui-r2.css?v=20261008-R2">
 <script defer src="dpro-car-ui-r2.js?v=20261008-R2"></script>
-  <link rel="stylesheet" href="car-service-brushup-r1.css?v=20261203-R1">
-  <script defer src="car-service-brushup-r1.js?v=20261203-R1"></script>
+  <link rel="stylesheet" href="car-service-brushup-r1.css?v=20261203-R1A">
+  <script defer src="car-service-brushup-r1.js?v=20261203-R1A"></script>
 </head>
 
 <body>
@@ -9988,10 +9988,11 @@ ${shopName}です。
 
     function initReservationDates() {
       const today = new Date();
-      const to = addDays(today, 30);
+      const first = new Date(today.getFullYear(), today.getMonth(), 1);
+      const last = new Date(today.getFullYear(), today.getMonth() + 1, 0);
 
-      document.getElementById("reservationFrom").value = dateYmd(today);
-      document.getElementById("reservationTo").value = dateYmd(to);
+      document.getElementById("reservationFrom").value = dateYmd(first);
+      document.getElementById("reservationTo").value = dateYmd(last);
     }
 
     function showConfirm(title, bodyHtml, action, options = {}) {

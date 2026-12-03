@@ -35,3 +35,21 @@ html[data-car-r1-demo="1"] .top-actions button[onclick="openBiz8TestDataCleanup(
 .car-r1-status,.car-r1-hint{font-size:12px;color:#475569;margin:8px 0 0;overflow-wrap:anywhere}
 @media(max-width:1100px){#section-today .grid4,#section-today .ops-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){#section-today .grid4,#section-today .ops-grid{gap:6px}#section-today .kpi,#section-today .ops-card{padding:8px}#section-today .kpi .icon{display:none}.car-r1-calendar{padding:8px}.car-r1-grid{gap:2px}.car-r1-cell strong{font-size:12px}.car-r1-controls button{padding:5px 8px}}
+
+/* R1A: sidebar is a full-height layout column; never shrink navigation rows. */
+#embed-demo-banner{position:relative!important;top:auto!important}
+#sidebar.sidebar{box-sizing:border-box;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;min-height:0}
+#sidebar .brand,#sidebar .nav,#sidebar .side-footer{flex:0 0 auto}
+#sidebar .nav{grid-auto-rows:minmax(44px,auto);align-content:start;gap:4px;padding:10px 12px}
+#sidebar .nav button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#sidebar .side-footer{margin-top:auto}
+@media(min-width:981px){
+ .app{align-items:flex-start;background:linear-gradient(to right,var(--side) 0 260px,var(--bg) 260px)}
+ #sidebar.sidebar{position:sticky;inset:auto;top:0;width:260px;height:100vh;height:100dvh;flex:0 0 260px;align-self:flex-start;transform:none}
+ .app>.main{margin-left:0;flex:1 1 auto;min-width:0;width:calc(100% - 260px)}
+ .app>.main>.topbar{z-index:10}
+}
+@media(max-width:980px){#sidebar.sidebar{position:fixed;inset:0 auto 0 0;height:100vh;height:100dvh;z-index:10001}}
+.car-r1-cell.car-r1-sat{background:#f1f5ff;color:#1d4ed8}
+.car-r1-cell.car-r1-sun{background:#fff3f2;color:#a32323}
+.car-r1-cell.car-r1-has{border-color:#39856c;border-width:2px}
