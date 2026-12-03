@@ -1,0 +1,321 @@
+name: DPRO CAR_SERVICE R1 brushup (verified only)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dpro-car-service-brushup-r1.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: dpro-car-service-brushup-r1
+  cancel-in-progress: false
+jobs:
+  brushup:
+    if: github.repository == 'dpromstk2000-lab/line-shaken-liff' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Guard exact reviewed sources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:dashboard.html)" = ec9b94bb3ff66b5d4ee91d70185e5a2425134420
+          test "$(git rev-parse HEAD:owner-ipad.html)" = 63394a03c3e34a2d18f0a49e21cd3773b2abe7f4
+          test ! -e car-service-brushup-r1.js
+          test ! -e car-service-brushup-r1.css
+          echo "Reviewed sources match. No other files will be modified."
+      - name: Install isolated browser QA dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Apply narrow patch and run isolated QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cat > car-service-brushup-r1.js <<'DPRO_CAR_R1_EOF'
+          /* CAR_SERVICE R1 | existing reservation read flow only */
+          (() => {
+            'use strict';
+            if (!document.getElementById('section-reservations') || !document.getElementById('reservationFrom')) return;
+            const $ = id => document.getElementById(id);
+            const pad = n => String(n).padStart(2,'0');
+            const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+            function parse(s) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return null; const [y,m,d]=s.split('-').map(Number); const v=new Date(y,m-1,d,12); return ymd(v)===s?v:null; }
+            const shift = (d,n) => new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12);
+            const today = () => { const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()); const get=k=>p.find(x=>x.type===k).value; return parse(`${get('year')}-${get('month')}-${get('day')}`); };
+            function range(mode,d) { if(mode==='month') return [new Date(d.getFullYear(),d.getMonth(),1,12),new Date(d.getFullYear(),d.getMonth()+1,0,12)]; if(mode==='week'){const a=shift(d,-((d.getDay()+6)%7));return [a,shift(a,6)];}return [d,d]; }
+            let serial=0, state={phase:'idle'}, anchor=today(), mode='custom', nodes={};
+            function matches(m,a,b) {const [x,y]=range(m,a);return ymd(x)===ymd(a)&&ymd(y)===ymd(b);}
+            function setRange(m,d) {
+              if(state.phase==='loading')return;
+              anchor=d; mode=m; const [a,b]=range(m,d); $('reservationFrom').value=ymd(a); $('reservationTo').value=ymd(b);
+              const filter=$('reservationListFilter'); if(filter&&['today','next7'].includes(filter.value))filter.value='active';
+              loadReservations();
+            }
+            function button(text,fn,cls='') {const b=document.createElement('button');b.type='button';b.textContent=text;b.className=cls;b.addEventListener('click',fn);return b;}
+            function render(rows) {
+              if(!nodes.grid)return;
+              const pending=state.phase==='loading';
+              nodes.controls.forEach(b=>{b.disabled=pending;});
+              nodes.modeBtns.forEach((b,i)=>b.setAttribute('aria-pressed',String(mode===['day','week','month'][i])));
+              nodes.grid.replaceChildren();
+              if(state.phase!=='ok'){nodes.status.textContent=pending?'入庫予定を取得中…':state.phase==='error'?'取得できませんでした。表示ボタンから再取得してください。':'入庫予定画面を開くと表示されます。';return;}
+              const a=parse(state.from), b=parse(state.to);
+              if(!a||!b||a>b||$('reservationFrom').value!==state.from||$('reservationTo').value!==state.to){nodes.status.textContent='日付条件を変更しました。「表示」を押してください。';return;}
+              const days=[];for(let d=a;d<=b&&days.length<=42;d=shift(d,1))days.push(d);
+              const byDay=new Map();for(const r of rows||[]){const s=String(r.reservation_date||'').slice(0,10);if(parse(s))byDay.set(s,(byDay.get(s)||0)+1);}
+              nodes.status.textContent=`${state.from} ～ ${state.to} ｜ 表示条件に一致する入庫 ${Array.from(byDay.entries()).filter(([s])=>s>=state.from&&s<=state.to).reduce((n,[,v])=>n+v,0)} 件`;
+              if(days.length>42){nodes.status.textContent+='（43日以上は一覧表示。日・週・月で切替）';return;}
+              nodes.grid.className='car-r1-grid'+(days.length===1?' car-r1-single':'');
+              if(days.length>1){for(const w of ['月','火','水','木','金','土','日']){const el=document.createElement('span');el.className='car-r1-weekday';el.textContent=w;nodes.grid.append(el);}for(let i=0;i<(a.getDay()+6)%7;i++){const blank=document.createElement('span');blank.setAttribute('aria-hidden','true');nodes.grid.append(blank);}}
+              for(const d of days){const key=ymd(d), count=byDay.get(key)||0;const cell=button('',()=>setRange('day',d),'car-r1-cell');cell.dataset.date=key;cell.setAttribute('aria-label',`${key} 入庫 ${count}件`);const date=document.createElement('span');date.textContent=`${d.getMonth()+1}/${d.getDate()}`;const num=document.createElement('strong');num.textContent=`${count}件`;cell.append(date,num);if(key===ymd(today()))cell.classList.add('car-r1-today');if(count)cell.classList.add('car-r1-has');if(days.length===1)cell.disabled=true;nodes.grid.append(cell);}
+            }
+            function refreshMode(from,to){const a=parse(from),b=parse(to);if(!a||!b)return;anchor=a;mode=['day','week','month'].find(m=>matches(m,a,b))||'custom';}
+            window.DPROCarCalendar={begin(){state={phase:'loading',id:++serial};render([]);return serial;},current(id){return id===serial;},success(id,from,to){if(id!==serial)return;state={phase:'ok',id,from,to};refreshMode(from,to);},failure(id){if(id!==serial)return;state={phase:'error',id};render([]);},render};
+            function step(n){const d=anchor||today();if(mode==='month')setRange('month',new Date(d.getFullYear(),d.getMonth()+n,1,12));else if(mode==='day')setRange('day',shift(d,n));else setRange('week',shift(d,7*n));}
+            function init(){
+              const panel=document.createElement('div');panel.id='car-r1-calendar';panel.className='card car-r1-calendar';
+              const title=document.createElement('h3');title.textContent='入庫カレンダー';
+              const controls=document.createElement('div');controls.className='car-r1-controls';
+              const modes=['day','week','month'].map((m,i)=>button(['日','週','月'][i],()=>setRange(m,anchor||today()),'car-r1-mode'));
+              const prev=button('‹ 前へ',()=>step(-1)), now=button('今日',()=>setRange(mode==='custom'?'day':mode,today())), next=button('次へ ›',()=>step(1));
+              controls.append(...modes,prev,now,next);
+              const status=document.createElement('p');status.className='car-r1-status';status.setAttribute('role','status');
+              const grid=document.createElement('div');grid.className='car-r1-grid';
+              const hint=document.createElement('p');hint.className='car-r1-hint';hint.textContent='日付を押すと、その日の入庫一覧を表示します。件数は受付経路・状態の絞り込みに連動します。';
+              panel.append(title,controls,status,grid,hint);$('section-reservations').prepend(panel);nodes={grid,status,modeBtns:modes,controls:[...modes,prev,now,next]};render([]);
+              for(const id of ['reservationFrom','reservationTo'])$(id).addEventListener('input',()=>{nodes.grid.replaceChildren();nodes.status.textContent='日付条件を変更しました。「表示」を押してください。';});
+              const top=document.querySelector('.topbar .top-actions');if(top){const back=button('← 今日やることへ',()=>{switchTab('today');window.scrollTo({top:0,behavior:'smooth'});},'btn btn-slate car-r1-back');back.id='car-r1-back';top.prepend(back);const sync=()=>{back.hidden=$('section-today').classList.contains('active');};sync();new MutationObserver(sync).observe($('section-today'),{attributes:true,attributeFilter:['class']});}
+              const kpi=$('kpiShakenKnown')?.closest('.kpi');if(kpi&&!kpi.hasAttribute('onclick')){kpi.classList.add('shortcut-kpi');kpi.setAttribute('role','button');kpi.tabIndex=0;kpi.setAttribute('aria-label','顧客・車両の全一覧で車検時期を確認');const go=()=>openNextCustomerList();kpi.addEventListener('click',go);kpi.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});const hint=document.createElement('em');hint.className='shortcut-hint';hint.textContent='顧客・車両一覧へ（全件）';$('kpiShakenKnown').parentElement.append(hint);}
+              const foot=document.querySelector('.sidebar .side-footer');if(foot){const wrap=document.createElement('div');wrap.className='car-r1-guides';foot.append(wrap);const move=()=>{const a=$('dpro-tutorial-launcher'),b=$('dpro-tutorial-guide-center-entry');for(const el of [a,b])if(el&&el.parentElement!==wrap)wrap.append(el);return !!(a&&b);};if(!move()){const ob=new MutationObserver(()=>{if(move())ob.disconnect();});ob.observe(document.body,{childList:true,subtree:true});setTimeout(()=>ob.disconnect(),10000);}}
+              if(new URLSearchParams(location.search).get('embed_demo')==='1')document.documentElement.dataset.carR1Demo='1';
+            }
+            if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+          })();
+          DPRO_CAR_R1_EOF
+          cat > car-service-brushup-r1.css <<'DPRO_CAR_R1_EOF'
+          /* CAR_SERVICE R1 | scoped owner dashboard */
+          #section-today .next-today-intro{padding:12px 16px;gap:10px;margin-bottom:10px}
+          #section-today .next-today-intro h3{font-size:18px;margin:0 0 4px}
+          #section-today .next-today-intro p{margin:0;line-height:1.45}
+          #section-today .next-quick-actions{gap:6px}
+          #section-today .next-quick-actions .btn{min-height:36px;padding:8px 12px}
+          #section-today .next-guide{margin-bottom:12px}
+          #section-today .grid4,#section-today .ops-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+          #section-today .kpi,#section-today .ops-card{min-width:0;padding:12px;overflow-wrap:anywhere}
+          #section-today .kpi>div:first-child{min-width:0;flex:1}
+          #section-today .kpi .icon{flex-shrink:0;width:38px;height:38px;font-size:18px}
+          #section-today .kpi strong,#section-today .ops-card strong{font-size:clamp(22px,2.5vw,32px);line-height:1.2;overflow-wrap:anywhere}
+          #section-today .shortcut-hint{white-space:normal}
+          .sidebar{overflow-y:auto;overscroll-behavior:contain}
+          .sidebar .side-footer{flex-shrink:0}
+          .car-r1-guides{display:grid;gap:6px;margin-top:12px}
+          .car-r1-guides #dpro-tutorial-launcher,.car-r1-guides #dpro-tutorial-guide-center-entry{position:static;inset:auto;z-index:auto;width:100%;box-shadow:none;border-radius:10px;padding:9px 10px;text-align:left;font-size:14px}
+          #car-r1-back[hidden]{display:none!important}
+          html[data-car-r1-demo="1"] .top-actions button[onclick="openBiz8TestDataCleanup()"]{display:none!important}
+          .car-r1-calendar{padding:14px;margin:0 0 14px;min-width:0}
+          .car-r1-calendar h3{margin:0 0 10px;font-size:18px}
+          .car-r1-controls{display:flex;flex-wrap:wrap;gap:6px}
+          .car-r1-controls button,.car-r1-cell{background:#fff;color:#152e37;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;font:inherit;font-weight:700;min-height:40px;padding:6px 10px}
+          .car-r1-controls button[aria-pressed="true"]{background:#155e55;color:#fff;border-color:#155e55}
+          .car-r1-controls button:disabled{opacity:.55;cursor:wait}
+          .car-r1-controls button:focus-visible,.car-r1-cell:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
+          .car-r1-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:8px 0}
+          .car-r1-grid.car-r1-single{grid-template-columns:minmax(0,1fr)}
+          .car-r1-weekday{text-align:center;font-size:12px;color:#475569}
+          .car-r1-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:4px 1px;gap:3px;min-height:55px;font-size:12px;line-height:1.2}
+          .car-r1-cell strong{font-size:14px;white-space:nowrap}
+          .car-r1-cell.car-r1-has{background:#e8f5ef;border-color:#78ad98}
+          .car-r1-cell.car-r1-today{box-shadow:inset 0 0 0 2px #155e55}
+          .car-r1-cell:disabled{cursor:default}
+          .car-r1-status,.car-r1-hint{font-size:12px;color:#475569;margin:8px 0 0;overflow-wrap:anywhere}
+          @media(max-width:1100px){#section-today .grid4,#section-today .ops-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+          @media(max-width:480px){#section-today .grid4,#section-today .ops-grid{gap:6px}#section-today .kpi,#section-today .ops-card{padding:8px}#section-today .kpi .icon{display:none}.car-r1-calendar{padding:8px}.car-r1-grid{gap:2px}.car-r1-cell strong{font-size:12px}.car-r1-controls button{padding:5px 8px}}
+          DPRO_CAR_R1_EOF
+          cat > "$work/patch.py" <<'DPRO_CAR_R1_EOF'
+          from pathlib import Path
+          
+          def replace_once(s,old,new):
+              if s.count(old)!=1: raise RuntimeError(f'Expected exactly one anchor: {old[:100]} (found {s.count(old)})')
+              return s.replace(old,new,1)
+          
+          def patch_dashboard(s):
+              s=replace_once(s,'</head>','  <link rel="stylesheet" href="car-service-brushup-r1.css?v=20261203-R1">\n  <script defer src="car-service-brushup-r1.js?v=20261203-R1"></script>\n</head>')
+              s=replace_once(s,'>📅 入庫予定</button>','>📅 入庫予定・カレンダー</button>')
+              s=replace_once(s,'      ipadUrl.searchParams.set("return", currentUrl.href);','      if (IS_EMBED_DEMO) ipadUrl.searchParams.set("embed_demo", "1");\n      ipadUrl.searchParams.set("return", currentUrl.href);')
+              s=replace_once(s,'''    async function loadReservations() {
+                setLoading(true);''','''    async function loadReservations() {
+                const calendarRequest = window.DPROCarCalendar?.begin();
+                const calendarCurrent = () => calendarRequest === undefined || window.DPROCarCalendar.current(calendarRequest);
+                setLoading(true);''')
+              s=replace_once(s,'''        reservationsCache = data.reservations || [];
+                  renderReservations(reservationsCache);
+                  searchReservationCustomers();
+          
+                } catch (error) {
+                  showError(error.message);
+                } finally {
+                  setLoading(false);
+                }
+              }
+          
+              const RECEPTION_CHANNELS''','''        if (!calendarCurrent()) return;
+                  reservationsCache = data.reservations || [];
+                  window.DPROCarCalendar?.success(calendarRequest, from, to);
+                  renderReservations(reservationsCache);
+                  searchReservationCustomers();
+          
+                } catch (error) {
+                  if (calendarCurrent()) {
+                    window.DPROCarCalendar?.failure(calendarRequest);
+                    if (calendarRequest !== undefined) {
+                      reservationsCache = [];
+                      const body = document.getElementById("reservationTableBody");
+                      if (body) body.innerHTML = `<tr><td colspan="10" class="muted">取得できませんでした。再取得してください。</td></tr>`;
+                      const summary = document.getElementById("reservationFilterSummary");
+                      if (summary) summary.textContent = "入庫予定の取得未完了";
+                    }
+                    showError(error.message);
+                  }
+                } finally {
+                  if (calendarCurrent()) setLoading(false);
+                }
+              }
+          
+              const RECEPTION_CHANNELS''')
+              s=replace_once(s,'''      updateReservationFilterSummary(allRows, visibleRows, filter, channelFilter);
+          
+                if (!visibleRows.length)''','''      updateReservationFilterSummary(allRows, visibleRows, filter, channelFilter);
+                window.DPROCarCalendar?.render(visibleRows);
+          
+                if (!visibleRows.length)''')
+              return s
+          
+          def patch_ipad(s):
+              old='''      const raw = params.get("return") || "";
+                if (!raw) {
+                  returnUrl = "dashboard.html";
+                  return;
+                }
+          
+                try {
+                  const url = new URL(raw, window.location.href);
+                  returnUrl = url.href;
+                } catch {
+                  returnUrl = "dashboard.html";
+                }'''
+              new='''      const fallback = new URL("dashboard.html", window.location.href);
+                if (IS_EMBED_DEMO) fallback.searchParams.set("embed_demo", "1");
+                returnUrl = fallback.href;
+                const raw = params.get("return") || "";
+                if (!raw) return;
+                try {
+                  const url = new URL(raw, window.location.href);
+                  if (url.origin !== fallback.origin || url.pathname !== fallback.pathname) return;
+                  if (IS_EMBED_DEMO) url.searchParams.set("embed_demo", "1");
+                  returnUrl = url.href;
+                } catch { /* Keep the local dashboard fallback. */ }'''
+              return replace_once(s,old,new)
+          
+          if __name__=='__main__':
+              # Compute all changes before writing anything. Preserve line endings.
+              paths=[Path('dashboard.html'),Path('owner-ipad.html')]
+              original=[p.read_bytes().decode('utf-8') for p in paths]
+              output=[]
+              for s,f in zip(original,[patch_dashboard,patch_ipad]):
+                  crlf='\r\n' in s
+                  n=f(s.replace('\r\n','\n'))
+                  output.append(n.replace('\n','\r\n') if crlf else n)
+              for p,s in zip(paths,output): p.write_bytes(s.encode('utf-8'))
+          DPRO_CAR_R1_EOF
+          cat > "$work/browser_qa.py" <<'DPRO_CAR_R1_EOF'
+          import os, sys, mimetypes
+          from urllib.parse import urlsplit, unquote
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          root=Path(sys.argv[1] if len(sys.argv)>1 else '.').resolve()
+          base='https://dpro-car-fixture.invalid'
+          with sync_playwright() as p:
+              kwargs={'headless':True,'args':['--no-sandbox']}
+              if os.environ.get('CHROMIUM_PATH'): kwargs['executable_path']=os.environ['CHROMIUM_PATH']
+              b=p.chromium.launch(**kwargs)
+              ctx=b.new_context(viewport={'width':1366,'height':900},timezone_id='Asia/Tokyo')
+              # Block every external request. No live API or LINE traffic is permitted.
+              def serve(route):
+                  if not route.request.url.startswith(base+'/'): return route.abort()
+                  path=(root/unquote(urlsplit(route.request.url).path).lstrip('/')).resolve()
+                  if not path.is_relative_to(root) or not path.is_file(): return route.fulfill(status=404,body='Not found')
+                  route.fulfill(status=200,body=path.read_bytes(),content_type=mimetypes.guess_type(path)[0] or 'application/octet-stream')
+              ctx.route('**/*',serve)
+              page=ctx.new_page()
+              page.goto(base+'/dashboard.html?embed_demo=1',wait_until='domcontentloaded')
+              page.wait_for_selector('#car-r1-calendar',state='attached')
+              page.evaluate('''() => {
+                ensureCustomersLoaded=async()=>{};
+                searchReservationCustomers=()=>{};
+                api=async(path)=>{if(!path.startsWith('/api/reservations?'))return {};const u=new URL(path,'https://fixture.invalid');const a=u.searchParams.get('from'),z=u.searchParams.get('to');return {reservations:[{id:'fixture-1',reservation_date:a,reservation_time:'09:00',status:'入庫予定',work_type:'車検',customer:{name:'検証用'},vehicle:{car_name:'検証車'}},{id:'fixture-2',reservation_date:a,reservation_time:'10:00',status:'入庫予定',work_type:'点検',customer:{name:'検証用'},vehicle:{car_name:'検証車'}}].filter(r=>r.reservation_date<=z)};};
+                document.getElementById('reservationListFilter').value='all';
+                document.getElementById('reservationChannelFilter').value='all';
+                switchTab('reservations');
+              }''')
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              cal=page.locator('#car-r1-calendar')
+              cal.get_by_role('button',name='月',exact=True).click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length>=28 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              assert cal.locator('.car-r1-cell').count()<=31
+              assert cal.locator('.car-r1-cell').first.inner_text().endswith('2件')
+              assert page.locator('#reservationTableBody tr').count()==2
+              cal.get_by_role('button',name='週',exact=True).click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length===7 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              cal.locator('.car-r1-cell').first.click()
+              page.wait_for_function("document.querySelectorAll('.car-r1-cell').length===1 && document.querySelector('.car-r1-status').textContent.includes('2 件')")
+              assert page.locator('#reservationFrom').input_value()==page.locator('#reservationTo').input_value()
+              page.evaluate("document.getElementById('reservationListFilter').value='completed';renderReservations(reservationsCache)")
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('0 件')")
+              page.evaluate("api=async()=>{throw Error('fixture offline')};loadReservations()")
+              page.wait_for_function("document.querySelector('.car-r1-status').textContent.includes('取得できませんでした')")
+              assert cal.locator('.car-r1-cell').count()==0
+              page.locator('#car-r1-back').click()
+              assert page.locator('#section-today').evaluate("e=>e.classList.contains('active')")
+              page.wait_for_function("document.querySelector('.car-r1-guides #dpro-tutorial-launcher') && document.querySelector('.car-r1-guides #dpro-tutorial-guide-center-entry')")
+              assert page.locator('#car-r1-back').is_hidden()
+              page.set_viewport_size({'width':390,'height':844})
+              page.evaluate("switchTab('reservations')")
+              assert cal.is_visible()
+              assert cal.evaluate('e=>e.getBoundingClientRect().width<=window.innerWidth')
+              # Verify navigation in a separate page; external requests remain blocked.
+              p2=ctx.new_page();p2.goto(base+'/dashboard.html?embed_demo=1',wait_until='domcontentloaded')
+              p2.evaluate('openIpadDashboard()');p2.wait_for_url('**/owner-ipad.html?**')
+              assert 'embed_demo=1' in p2.url
+              p2.wait_for_load_state('load');p2.evaluate('setupReturnUrl();goBackToPc()');p2.wait_for_url('**/dashboard.html?**')
+              assert 'embed_demo=1' in p2.url
+              p2.goto(base+'/owner-ipad.html?embed_demo=1&return=https%3A%2F%2Fexample.invalid',wait_until='load');p2.evaluate('setupReturnUrl();goBackToPc()');p2.wait_for_url('**/dashboard.html?**');assert 'embed_demo=1' in p2.url
+              print('PASS: month/week/day, row-count consistency, filter, failure, back, guide, mobile width, demo round-trip and external return rejection (fixture API; no live requests)')
+              b.close()
+          DPRO_CAR_R1_EOF
+          python "$work/patch.py"
+          node --check car-service-brushup-r1.js
+          python "$work/browser_qa.py" .
+          git diff --check
+          git add -- dashboard.html owner-ipad.html car-service-brushup-r1.js car-service-brushup-r1.css
+          test "$(git diff --cached --name-only | sort)" = "$(printf '%s\n' car-service-brushup-r1.css car-service-brushup-r1.js dashboard.html owner-ipad.html | sort)"
+          git diff --cached --check
+      - name: Publish reviewed frontend only (no force push)
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'CAR_SERVICE R1 owner calendar, navigation and demo handoff'
+          git push origin HEAD:main
+      - name: Request existing GitHub Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
