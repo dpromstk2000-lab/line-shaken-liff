@@ -1,0 +1,37 @@
+/* CAR_SERVICE R1 | scoped owner dashboard */
+#section-today .next-today-intro{padding:12px 16px;gap:10px;margin-bottom:10px}
+#section-today .next-today-intro h3{font-size:18px;margin:0 0 4px}
+#section-today .next-today-intro p{margin:0;line-height:1.45}
+#section-today .next-quick-actions{gap:6px}
+#section-today .next-quick-actions .btn{min-height:36px;padding:8px 12px}
+#section-today .next-guide{margin-bottom:12px}
+#section-today .grid4,#section-today .ops-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#section-today .kpi,#section-today .ops-card{min-width:0;padding:12px;overflow-wrap:anywhere}
+#section-today .kpi>div:first-child{min-width:0;flex:1}
+#section-today .kpi .icon{flex-shrink:0;width:38px;height:38px;font-size:18px}
+#section-today .kpi strong,#section-today .ops-card strong{font-size:clamp(22px,2.5vw,32px);line-height:1.2;overflow-wrap:anywhere}
+#section-today .shortcut-hint{white-space:normal}
+.sidebar{overflow-y:auto;overscroll-behavior:contain}
+.sidebar .side-footer{flex-shrink:0}
+.car-r1-guides{display:grid;gap:6px;margin-top:12px}
+.car-r1-guides #dpro-tutorial-launcher,.car-r1-guides #dpro-tutorial-guide-center-entry{position:static;inset:auto;z-index:auto;width:100%;box-shadow:none;border-radius:10px;padding:9px 10px;text-align:left;font-size:14px}
+#car-r1-back[hidden]{display:none!important}
+html[data-car-r1-demo="1"] .top-actions button[onclick="openBiz8TestDataCleanup()"]{display:none!important}
+.car-r1-calendar{padding:14px;margin:0 0 14px;min-width:0}
+.car-r1-calendar h3{margin:0 0 10px;font-size:18px}
+.car-r1-controls{display:flex;flex-wrap:wrap;gap:6px}
+.car-r1-controls button,.car-r1-cell{background:#fff;color:#152e37;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;font:inherit;font-weight:700;min-height:40px;padding:6px 10px}
+.car-r1-controls button[aria-pressed="true"]{background:#155e55;color:#fff;border-color:#155e55}
+.car-r1-controls button:disabled{opacity:.55;cursor:wait}
+.car-r1-controls button:focus-visible,.car-r1-cell:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
+.car-r1-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:8px 0}
+.car-r1-grid.car-r1-single{grid-template-columns:minmax(0,1fr)}
+.car-r1-weekday{text-align:center;font-size:12px;color:#475569}
+.car-r1-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:4px 1px;gap:3px;min-height:55px;font-size:12px;line-height:1.2}
+.car-r1-cell strong{font-size:14px;white-space:nowrap}
+.car-r1-cell.car-r1-has{background:#e8f5ef;border-color:#78ad98}
+.car-r1-cell.car-r1-today{box-shadow:inset 0 0 0 2px #155e55}
+.car-r1-cell:disabled{cursor:default}
+.car-r1-status,.car-r1-hint{font-size:12px;color:#475569;margin:8px 0 0;overflow-wrap:anywhere}
+@media(max-width:1100px){#section-today .grid4,#section-today .ops-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){#section-today .grid4,#section-today .ops-grid{gap:6px}#section-today .kpi,#section-today .ops-card{padding:8px}#section-today .kpi .icon{display:none}.car-r1-calendar{padding:8px}.car-r1-grid{gap:2px}.car-r1-cell strong{font-size:12px}.car-r1-controls button{padding:5px 8px}}

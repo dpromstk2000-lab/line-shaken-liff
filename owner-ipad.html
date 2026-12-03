@@ -1552,18 +1552,17 @@
 
     function setupReturnUrl() {
       const params = new URLSearchParams(window.location.search);
+      const fallback = new URL("dashboard.html", window.location.href);
+      if (IS_EMBED_DEMO) fallback.searchParams.set("embed_demo", "1");
+      returnUrl = fallback.href;
       const raw = params.get("return") || "";
-      if (!raw) {
-        returnUrl = "dashboard.html";
-        return;
-      }
-
+      if (!raw) return;
       try {
         const url = new URL(raw, window.location.href);
+        if (url.origin !== fallback.origin || url.pathname !== fallback.pathname) return;
+        if (IS_EMBED_DEMO) url.searchParams.set("embed_demo", "1");
         returnUrl = url.href;
-      } catch {
-        returnUrl = "dashboard.html";
-      }
+      } catch { /* Keep the local dashboard fallback. */ }
     }
 
     function goBackToPc() {

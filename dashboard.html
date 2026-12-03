@@ -2486,6 +2486,8 @@
   <link rel="stylesheet" href="dpro-tutorial-car-service.css?v=R4-20260829">
 <link rel="stylesheet" href="dpro-car-ui-r2.css?v=20261008-R2">
 <script defer src="dpro-car-ui-r2.js?v=20261008-R2"></script>
+  <link rel="stylesheet" href="car-service-brushup-r1.css?v=20261203-R1">
+  <script defer src="car-service-brushup-r1.js?v=20261203-R1"></script>
 </head>
 
 <body>
@@ -2508,7 +2510,7 @@
       <nav class="nav">
         <button id="nav-today" class="active" onclick="switchTab('today')">✅ 今日やること</button>
         <button id="nav-inquiries" onclick="switchTab('inquiries')">📝 相談一覧</button>
-        <button id="nav-reservations" onclick="switchTab('reservations')">📅 入庫予定</button>
+        <button id="nav-reservations" onclick="switchTab('reservations')">📅 入庫予定・カレンダー</button>
         <button id="nav-opportunities" onclick="switchTab('opportunities')">📌 営業候補</button>
         <button id="nav-followups" onclick="switchTab('followups')">💬 チャット候補</button>
         <button id="nav-ownerSales" onclick="switchTab('ownerSales')">🔒 オーナー確認</button>
@@ -4403,6 +4405,7 @@
     function openIpadDashboard() {
       const currentUrl = new URL(window.location.href);
       const ipadUrl = new URL("owner-ipad.html", currentUrl);
+      if (IS_EMBED_DEMO) ipadUrl.searchParams.set("embed_demo", "1");
       ipadUrl.searchParams.set("return", currentUrl.href);
       window.location.href = ipadUrl.toString();
     }
@@ -5848,6 +5851,8 @@
     }
 
     async function loadReservations() {
+      const calendarRequest = window.DPROCarCalendar?.begin();
+      const calendarCurrent = () => calendarRequest === undefined || window.DPROCarCalendar.current(calendarRequest);
       setLoading(true);
       clearAlert();
 
@@ -5858,14 +5863,26 @@
         const to = document.getElementById("reservationTo").value;
 
         const data = await api(`/api/reservations?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+        if (!calendarCurrent()) return;
         reservationsCache = data.reservations || [];
+        window.DPROCarCalendar?.success(calendarRequest, from, to);
         renderReservations(reservationsCache);
         searchReservationCustomers();
 
       } catch (error) {
-        showError(error.message);
+        if (calendarCurrent()) {
+          window.DPROCarCalendar?.failure(calendarRequest);
+          if (calendarRequest !== undefined) {
+            reservationsCache = [];
+            const body = document.getElementById("reservationTableBody");
+            if (body) body.innerHTML = `<tr><td colspan="10" class="muted">取得できませんでした。再取得してください。</td></tr>`;
+            const summary = document.getElementById("reservationFilterSummary");
+            if (summary) summary.textContent = "入庫予定の取得未完了";
+          }
+          showError(error.message);
+        }
       } finally {
-        setLoading(false);
+        if (calendarCurrent()) setLoading(false);
       }
     }
 
@@ -6161,6 +6178,7 @@
         reservationMatchesChannelFilter(row, channelFilter)
       );
       updateReservationFilterSummary(allRows, visibleRows, filter, channelFilter);
+      window.DPROCarCalendar?.render(visibleRows);
 
       if (!visibleRows.length) {
         body.innerHTML = `<tr><td colspan="10" class="muted">この条件の入庫予定はありません。</td></tr>`;
