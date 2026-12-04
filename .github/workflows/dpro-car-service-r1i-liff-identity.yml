@@ -1,0 +1,94 @@
+name: DPRO CAR_SERVICE R1I LIFF identity forwarding
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dpro-car-service-r1i-liff-identity.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: dpro-car-service-brushup-r1
+  cancel-in-progress: false
+jobs:
+  brushup:
+    if: github.repository == 'dpromstk2000-lab/line-shaken-liff' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Guard and isolated QA
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:index.html)" = 139eadda8400155035c29dde7406c1f56b7343c7
+          work=$(mktemp -d)
+          cat > "$work/patch.cjs" <<'DPRO_EOF'
+          const fs=require('node:fs'), assert=require('node:assert/strict'), cp=require('node:child_process'), os=require('node:os'), path=require('node:path'), crypto=require('node:crypto');
+          const old=`    const IS_DPRO_DEMO = new URLSearchParams(location.search).get("demo") === "1";
+              const DPRO_ORIGINAL_FETCH = window.fetch.bind(window);
+              window.fetch = function(resource, options = {}) {
+                const headers = new Headers(options.headers || {});
+                const url = String(resource || "");
+                if (IS_DPRO_DEMO && url.startsWith(CONTROL_ADAPTER_BASE)) headers.set("X-DPRO-Demo", "1");
+                if (lineIdToken && url.includes("/api/public/customer-profile")) headers.set("X-Line-ID-Token", lineIdToken);
+                return DPRO_ORIGINAL_FETCH(resource, { ...options, headers });
+              };`;
+          const replacement=`    // CAR-SERVICE-R1I: send LINE identity only to the two intended adapter routes.
+              const DPRO_PAGE_PARAMS = new URLSearchParams(location.search);
+              const IS_DPRO_DEMO = DPRO_PAGE_PARAMS.get("demo") === "1" || DPRO_PAGE_PARAMS.get("embed_demo") === "1";
+              const DPRO_ORIGINAL_FETCH = window.fetch.bind(window);
+              window.fetch = function(resource, options = {}) {
+                const headers = new Headers(options.headers || {});
+                let target;
+                try { target = new URL(String(resource || ""), location.href); } catch {}
+                const base = new URL(CONTROL_ADAPTER_BASE);
+                const method = String(options.method || "GET").toUpperCase();
+                const isAdapter = target && target.origin === base.origin && target.pathname.startsWith(base.pathname + "/");
+                if (isAdapter && IS_DPRO_DEMO) {
+                  headers.set("X-DPRO-Demo", "1");
+                  headers.delete("X-Line-ID-Token");
+                }
+                if (isAdapter && !IS_DPRO_DEMO && lineIdToken && (
+                  (method === "GET" && target.pathname === base.pathname + "/ksh/api/public/customer-profile") ||
+                  (method === "POST" && target.pathname === base.pathname + "/ksh/api/inquiries")
+                )) headers.set("X-Line-ID-Token", lineIdToken);
+                return DPRO_ORIGINAL_FETCH(resource, { ...options, headers });
+              };`;
+          const a='    const IS_EMBED_DEMO = PAGE_PARAMS.get("embed_demo") === "1";';
+          const b='    const IS_EMBED_DEMO = IS_DPRO_DEMO;';
+          function patch(s){assert.equal(s.split(old).length,2);assert.equal(s.split(a).length,2);let t=s.replace(old,()=>replacement).replace(a,()=>b);assert.equal(t.replace(replacement,()=>old).replace(b,()=>a),s);return t;}
+          async function qa(){let n=0;const base='https://fixture.invalid/functions/v1/adapter'; const cases=[
+           ['', '/ksh/api/public/customer-profile','GET','fixture',true,false],
+           ['', '/ksh/api/inquiries','POST','fixture',true,false],
+           ['', '/ksh/api/inquiries','GET','fixture',false,false],
+           ['', '/ksh/api/public/customer-profile','POST','fixture',false,false],
+           ['', '/ksh/api/public/calendar','GET','fixture',false,false],
+           ['', '/wangan/api/inquiries','POST','fixture',false,false],
+           ['', '/ksh/api/inquiries','POST','',false,false],
+           ['?demo=1','/ksh/api/inquiries','POST','fixture',false,true],
+           ['?embed_demo=1','/ksh/api/public/customer-profile','GET','fixture',false,true],
+           ['?embed_demo=1','/ksh/api/public/calendar','GET','fixture',false,true],
+           ['', 'https://other.invalid/functions/v1/adapter/ksh/api/inquiries','POST','fixture',false,false],
+           ['', 'https://fixture.invalid/functions/v1/adapter-evil/ksh/api/inquiries','POST','fixture',false,false],
+           ['', '/ksh/api/public/customer-profile?cache=1','GET','fixture',true,false],
+           ['', '/ksh/api/inquiries/extra','POST','fixture',false,false]
+           ];
+           for(const [search,route,method,token,expectToken,expectDemo] of cases){const target=route.startsWith('https:')?route:base+route;let called=0;const window={fetch:async(u,o)=>{called++;assert.equal(u,target);assert.equal(o.method,method);assert.equal(o.headers.get('X-Line-ID-Token'),expectToken?'fixture':null);assert.equal(o.headers.get('X-DPRO-Demo'),expectDemo?'1':null);assert.equal(o.headers.get('Accept'),'application/json');return 'ok';}};new Function('window','location','CONTROL_ADAPTER_BASE','lineIdToken',replacement)(window,{search,href:'https://page.invalid/'+search},base,token);assert.equal(await window.fetch(target,{method,headers:{Accept:'application/json'}}),'ok');assert.equal(called,1);n++;}
+           assert.throws(()=>patch(''));n++;assert.throws(()=>patch(old+old+a));n++;assert.equal(patch(old+'\n'+a),replacement+'\n'+b);n++;console.log(`PASS ${n}/${n} isolated routing, demo and reversible patch checks; network calls=0`);}
+          (async()=>{await qa();if(process.argv.includes('--qa-only'))return;const p='index.html',s=fs.readFileSync(p,'utf8');const blob=crypto.createHash('sha1').update(`blob ${Buffer.byteLength(s)}\0`).update(s).digest('hex');assert.equal(blob,'139eadda8400155035c29dde7406c1f56b7343c7','STOP: source drift');const t=patch(s);const d=fs.mkdtempSync(path.join(os.tmpdir(),'car-r1i-'));try{let n=0;for(const m of t.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){if(/\bsrc\s*=/.test(m[1])||!m[2].trim()||/application\/json/.test(m[1]))continue;const f=path.join(d,`${n++}.js`);fs.writeFileSync(f,m[2]);const c=cp.spawnSync(process.execPath,['--check',f],{encoding:'utf8'});assert.equal(c.status,0,c.stderr);}assert(n>0);console.log(`PASS ${n} full inline script syntax checks`);fs.writeFileSync(p,t);console.log('PASS exact original blob and scoped reversible patch');}finally{fs.rmSync(d,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});
+          DPRO_EOF
+          node "$work/patch.cjs"
+          test "$(git diff --name-only)" = index.html
+          git diff --check
+      - name: Commit reviewed patch only
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- index.html
+          git commit -m 'CAR_SERVICE R1I: LIFF identity forwarding and demo isolation'
+          git push origin HEAD:main
