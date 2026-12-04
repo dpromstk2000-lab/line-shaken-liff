@@ -3750,6 +3750,7 @@
         </section>
 
         <section id="section-settings" class="section">
+          <p id="carServiceSettingsDemoNotice" hidden role="note" style="padding:12px 16px;margin:0 0 12px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;color:#1e3a8a;font-weight:600;">公開DEMOは閲覧専用です。店舗設定・営業時間・臨時休業の保存は行われません。</p>
 
           <div class="card card-pad" style="margin-bottom:16px; border:2px solid #bfdbfe; background:#eff6ff;">
             <div class="toolbar">
@@ -3757,7 +3758,7 @@
                 <h3 style="margin:0">店舗基本設定</h3>
                 <div class="small muted" style="line-height:1.7; margin-top:6px;">
                   店舗名・サービス名・予約フォームの見出しを変更すると、予約フォーム・PC管理画面・iPad画面の表示に反映されます。<br>
-                  今回のデモ初期値は STREET HOUSE 杵築 のままです。本番では各オーナーの店舗名に変更します。
+                  公開DEMOでは架空の店舗情報を表示します。本番では各オーナーの店舗情報を設定できます。
                 </div>
               </div>
               <button id="shopSettingsSaveButton" class="btn btn-primary" onclick="saveShopSettings()">店舗基本設定を保存</button>
@@ -3823,13 +3824,13 @@
           <div class="card card-pad" style="margin-bottom:16px; border:2px solid #fed7aa; background:#fff7ed;">
             <div class="toolbar">
               <div>
-                <h3 style="margin:0">営業前DEMO準備</h3>
+                <h3 style="margin:0">DEMOデータの安全保護</h3>
                 <div class="small muted" style="line-height:1.7; margin-top:6px;">
-                  営業前に押すと、顧客・車両・相談・入庫予定を今日基準で作り直します。<br>
-                  <span id="demoResetShopName">STREET HOUSE 杵築</span> のDEMOデータだけをリセットします。
+                  公開DEMOでは今日を基準にした架空データを表示します。<br>
+                  既存店舗データを保護するため、初期化機能は停止中です。
                 </div>
               </div>
-              <button id="kshDemoResetButton" class="btn btn-orange" onclick="resetKshDemoData()">営業前DEMOを準備する</button>
+              <button id="kshDemoResetButton" type="button" class="btn btn-slate" disabled aria-disabled="true" style="opacity:.65;cursor:not-allowed;">初期化停止中</button>
             </div>
             <div id="kshDemoResetMessage" class="small muted" style="line-height:1.7;"></div>
           </div>
@@ -4324,7 +4325,7 @@
       },
       settings: {
         title: "店舗設定",
-        desc: "店舗名・表示文言・定休日・営業時間、営業前DEMO準備を管理します。"
+        desc: "店舗名・表示文言・定休日・営業時間を管理します。"
       },
       website: {
         title: "ホームページ・予約設定",
@@ -4334,6 +4335,25 @@
 
     const PAGE_PARAMS_EMBED = new URLSearchParams(window.location.search);
     const IS_EMBED_DEMO = PAGE_PARAMS_EMBED.get("embed_demo") === "1";
+
+    // R1F: the isolated public demo is intentionally read-only.
+    function applyCarServiceSettingsReadOnly() {
+      if (!IS_EMBED_DEMO) return;
+      const section = document.getElementById("section-settings");
+      if (!section) return;
+      const notice = document.getElementById("carServiceSettingsDemoNotice");
+      if (notice) notice.hidden = false;
+      function lockControls() {
+        section.querySelectorAll("input, textarea, select, button").forEach(el => {
+          el.disabled = true;
+          el.setAttribute("aria-disabled", "true");
+          el.title = "公開DEMOは閲覧専用です";
+          if (el.tagName === "BUTTON") { el.style.opacity = ".65"; el.style.cursor = "not-allowed"; }
+        });
+      }
+      lockControls();
+      new MutationObserver(lockControls).observe(section, {childList:true, subtree:true});
+    }
 
     const ORIGINAL_FETCH_EMBED_DEMO = window.fetch.bind(window);
     window.fetch = async function(resource, options = {}) {
@@ -4359,6 +4379,7 @@
         const banner = document.getElementById("embed-demo-banner");
         if (banner) banner.style.display = "block";
       }
+      applyCarServiceSettingsReadOnly();
       document.getElementById("tokenInput").value = dashboardToken;
       initReservationDates();
       initCustomerFormLimits();
