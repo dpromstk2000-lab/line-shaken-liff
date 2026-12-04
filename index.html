@@ -984,13 +984,25 @@
 
     const SHOP_CODE = "street_house_kitsuki";
     let lineIdToken = "";
-    const IS_DPRO_DEMO = new URLSearchParams(location.search).get("demo") === "1";
+    // CAR-SERVICE-R1I: send LINE identity only to the two intended adapter routes.
+    const DPRO_PAGE_PARAMS = new URLSearchParams(location.search);
+    const IS_DPRO_DEMO = DPRO_PAGE_PARAMS.get("demo") === "1" || DPRO_PAGE_PARAMS.get("embed_demo") === "1";
     const DPRO_ORIGINAL_FETCH = window.fetch.bind(window);
     window.fetch = function(resource, options = {}) {
       const headers = new Headers(options.headers || {});
-      const url = String(resource || "");
-      if (IS_DPRO_DEMO && url.startsWith(CONTROL_ADAPTER_BASE)) headers.set("X-DPRO-Demo", "1");
-      if (lineIdToken && url.includes("/api/public/customer-profile")) headers.set("X-Line-ID-Token", lineIdToken);
+      let target;
+      try { target = new URL(String(resource || ""), location.href); } catch {}
+      const base = new URL(CONTROL_ADAPTER_BASE);
+      const method = String(options.method || "GET").toUpperCase();
+      const isAdapter = target && target.origin === base.origin && target.pathname.startsWith(base.pathname + "/");
+      if (isAdapter && IS_DPRO_DEMO) {
+        headers.set("X-DPRO-Demo", "1");
+        headers.delete("X-Line-ID-Token");
+      }
+      if (isAdapter && !IS_DPRO_DEMO && lineIdToken && (
+        (method === "GET" && target.pathname === base.pathname + "/ksh/api/public/customer-profile") ||
+        (method === "POST" && target.pathname === base.pathname + "/ksh/api/inquiries")
+      )) headers.set("X-Line-ID-Token", lineIdToken);
       return DPRO_ORIGINAL_FETCH(resource, { ...options, headers });
     };
 
@@ -1088,7 +1100,7 @@
     // =====================================================
 
     const PAGE_PARAMS = new URLSearchParams(window.location.search);
-    const IS_EMBED_DEMO = PAGE_PARAMS.get("embed_demo") === "1";
+    const IS_EMBED_DEMO = IS_DPRO_DEMO;
 
     window.addEventListener("load", async () => {
       initYearMonthSelect();
