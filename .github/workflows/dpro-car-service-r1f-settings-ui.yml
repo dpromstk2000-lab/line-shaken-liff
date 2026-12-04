@@ -1,0 +1,111 @@
+name: DPRO CAR_SERVICE R1F settings UI safety alignment
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dpro-car-service-r1f-settings-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: dpro-car-service-brushup-r1
+  cancel-in-progress: false
+jobs:
+  brushup:
+    if: github.repository == 'dpromstk2000-lab/line-shaken-liff' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Guard reviewed source
+        run: test "$(git rev-parse HEAD:dashboard.html)" = 525d720a249049b7ecf1e6e4e9cae4cca99edc89
+      - name: Install isolated browser QA
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Patch and validate in isolation
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          cat > "$work/patch.py" <<'DPRO_EOF'
+          from pathlib import Path
+          import re, subprocess, tempfile
+          p=Path('dashboard.html')
+          original=p.read_bytes().decode('utf-8')
+          s=original
+          changes=[('今回のデモ初期値は STREET HOUSE 杵築 のままです。本番では各オーナーの店舗名に変更します。', '公開DEMOでは架空の店舗情報を表示します。本番では各オーナーの店舗情報を設定できます。'), ('<section id="section-settings" class="section">', '<section id="section-settings" class="section">\n          <p id="carServiceSettingsDemoNotice" hidden role="note" style="padding:12px 16px;margin:0 0 12px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;color:#1e3a8a;font-weight:600;">公開DEMOは閲覧専用です。店舗設定・営業時間・臨時休業の保存は行われません。</p>'), ('<h3 style="margin:0">営業前DEMO準備</h3>', '<h3 style="margin:0">DEMOデータの安全保護</h3>'), ('営業前に押すと、顧客・車両・相談・入庫予定を今日基準で作り直します。<br>\n                  <span id="demoResetShopName">STREET HOUSE 杵築</span> のDEMOデータだけをリセットします。', '公開DEMOでは今日を基準にした架空データを表示します。<br>\n                  既存店舗データを保護するため、初期化機能は停止中です。'), ('<button id="kshDemoResetButton" class="btn btn-orange" onclick="resetKshDemoData()">営業前DEMOを準備する</button>', '<button id="kshDemoResetButton" type="button" class="btn btn-slate" disabled aria-disabled="true" style="opacity:.65;cursor:not-allowed;">初期化停止中</button>'), ('desc: "店舗名・表示文言・定休日・営業時間、営業前DEMO準備を管理します。"', 'desc: "店舗名・表示文言・定休日・営業時間を管理します。"'), ('    const IS_EMBED_DEMO = PAGE_PARAMS_EMBED.get("embed_demo") === "1";', '    const IS_EMBED_DEMO = PAGE_PARAMS_EMBED.get("embed_demo") === "1";\n\n    // R1F: the isolated public demo is intentionally read-only.\n    function applyCarServiceSettingsReadOnly() {\n      if (!IS_EMBED_DEMO) return;\n      const section = document.getElementById("section-settings");\n      if (!section) return;\n      const notice = document.getElementById("carServiceSettingsDemoNotice");\n      if (notice) notice.hidden = false;\n      function lockControls() {\n        section.querySelectorAll("input, textarea, select, button").forEach(el => {\n          el.disabled = true;\n          el.setAttribute("aria-disabled", "true");\n          el.title = "公開DEMOは閲覧専用です";\n          if (el.tagName === "BUTTON") { el.style.opacity = ".65"; el.style.cursor = "not-allowed"; }\n        });\n      }\n      lockControls();\n      new MutationObserver(lockControls).observe(section, {childList:true, subtree:true});\n    }'), ('      document.getElementById("tokenInput").value = dashboardToken;\n      initReservationDates();', '      applyCarServiceSettingsReadOnly();\n      document.getElementById("tokenInput").value = dashboardToken;\n      initReservationDates();')]
+          for a,b in changes:
+              assert s.count(a)==1, (a[:80],s.count(a))
+              s=s.replace(a,b,1)
+          r=s
+          for a,b in reversed(changes):
+              assert r.count(b)==1
+              r=r.replace(b,a,1)
+          assert r==original
+          with tempfile.TemporaryDirectory() as d:
+              for i,m in enumerate(re.finditer(r'<script\b([^>]*)>([\s\S]*?)</script\s*>',s,re.I)):
+                  attrs,body=m.groups()
+                  if re.search(r'\bsrc\s*=',attrs) or not body.strip(): continue
+                  if 'application/json' in attrs: continue
+                  f=Path(d)/f'{i}.js';f.write_text(body,encoding='utf-8');subprocess.run(['node','--check',str(f)],check=True)
+          p.write_bytes(s.encode('utf-8'))
+          print('PASS: 8 unique edits, reversible diff, inline script syntax')
+          DPRO_EOF
+          cat > "$work/qa.py" <<'DPRO_EOF'
+          from pathlib import Path
+          from urllib.parse import urlsplit, unquote
+          import mimetypes
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd().resolve();base='https://car-settings-fixture.invalid'
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
+              ctx=browser.new_context(viewport={'width':1440,'height':900},timezone_id='Asia/Tokyo')
+              def route(r):
+                  if not r.request.url.startswith(base+'/'): return r.abort()
+                  f=(root/unquote(urlsplit(r.request.url).path).lstrip('/')).resolve()
+                  if not f.is_relative_to(root) or not f.is_file():return r.fulfill(status=404,body='Not found')
+                  return r.fulfill(status=200,body=f.read_bytes(),content_type=mimetypes.guess_type(f)[0] or 'application/octet-stream')
+              ctx.route('**/*',route)
+              page=ctx.new_page();page.goto(base+'/dashboard.html?embed_demo=1',wait_until='load')
+              page.wait_for_function("!document.getElementById('carServiceSettingsDemoNotice').hidden")
+              sec=page.locator('#section-settings')
+              assert 'STREET HOUSE 杵築' not in sec.text_content()
+              assert sec.locator('#kshDemoResetButton').is_disabled()
+              assert sec.locator('#shopSettingsSaveButton').is_disabled()
+              assert sec.locator('#settingShopName').is_disabled()
+              page.evaluate("document.getElementById('businessDaysGrid').insertAdjacentHTML('beforeend','<input id=qaDynamic><button id=qaDynamicButton>QA</button>')")
+              page.wait_for_function("document.getElementById('qaDynamic').disabled && document.getElementById('qaDynamicButton').disabled")
+              assert sec.evaluate("e=>Array.from(e.querySelectorAll('input,textarea,select,button')).every(x=>x.disabled)")
+              assert page.locator('#nav-reservations').is_enabled()
+              print('PASS: demo settings notice, old label removed, reset lock, save and input lock, dynamic controls lock, navigation preserved')
+              page2=ctx.new_page();page2.goto(base+'/dashboard.html',wait_until='load')
+              assert page2.locator('#carServiceSettingsDemoNotice').get_attribute('hidden') is not None
+              assert page2.locator('#settingShopName').is_enabled()
+              assert page2.locator('#shopSettingsSaveButton').is_enabled()
+              assert page2.locator('#kshDemoResetButton').is_disabled()
+              print('PASS: non-demo settings controls preserved; reset disabled in both modes; external requests blocked')
+              browser.close()
+          DPRO_EOF
+          python "$work/patch.py"
+          python "$work/qa.py"
+          git diff --check
+          git add -- dashboard.html
+          test "$(git diff --cached --name-only)" = dashboard.html
+          git diff --cached --check
+      - name: Publish verified frontend only
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'CAR_SERVICE R1F settings UI safety alignment'
+          git push origin HEAD:main
+      - name: Request existing Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
