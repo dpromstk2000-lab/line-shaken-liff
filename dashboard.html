@@ -4388,6 +4388,16 @@
       initSpecialDayDateLimit();
       await loadShopSettingsOnly();
       await loadToday();
+      // R9-D-20261206: the existing read-only public DEMO alone may deep-link.
+      if (IS_EMBED_DEMO) {
+        const requested = PAGE_PARAMS_EMBED.getAll("r9");
+        const r9View = requested.length === 1 ? requested[0] : "today";
+        const r9Allowed = new Set(["today", "inquiries", "reservations", "opportunities", "followups", "ownerSales", "customers", "settings", "website"]);
+        if (r9View !== "today" && r9Allowed.has(r9View) &&
+            document.getElementById(`section-${r9View}`) && document.getElementById(`nav-${r9View}`)) {
+          switchTab(r9View);
+        }
+      }
     });
 
     function toggleSidebar() {
@@ -8928,6 +8938,7 @@ ${shopName}です。
     }
 
     function wb3OpenWebsite() {
+      if (IS_EMBED_DEMO) { showError("公開DEMOでは外部の店舗ホームページを開きません。"); return; }
       const url = document.getElementById("wb3WebsiteBaseUrl")?.value.trim() || wb3WebsiteSettings?.website_base_url || "";
       if (!url) { showError("店舗ホームページURLがまだ設定されていません。"); return; }
       window.open(url, "_blank", "noopener,noreferrer");
@@ -10004,6 +10015,7 @@ ${shopName}です。
     }
 
     function openLineManager() {
+      if (IS_EMBED_DEMO) { showError("公開DEMOではLINE公式管理画面を開きません。実送信はできません。"); return; }
       window.open(LINE_MANAGER_URL, "_blank", "noopener,noreferrer");
     }
 
