@@ -1,0 +1,83 @@
+name: CAR SERVICE R9 12 Routes Read-only Live QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/car-service-r9-public-demo-live-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: car-service-r9-public-demo-live-qa
+  cancel-in-progress: false
+jobs:
+  live-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser
+        run: |
+          npm install --no-save playwright@1.55.0
+          npx playwright install --with-deps chromium
+      - name: Verify published files and 12 read-only DEMO routes
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const {chromium}=require('playwright');
+          const ORIGIN='https://dpromstk2000-lab.github.io',ROOT='/line-shaken-liff/',BASE=ORIGIN+ROOT;
+          const ADAPTER='https://ropwvdnohadwxfbkcopx.supabase.co/functions/v1/dpro-car-service-control-adapter';
+          const OUT='car-service-r9-evidence';fs.mkdirSync(OUT,{recursive:true});
+          const files=['dashboard.html','index-product-demo.html','member.html','owner-ipad.html'];
+          const candidate='32f8db69ca3372d72d3d8fb25ce795ffae31c0fff443761f2ebecc5fbd579904';
+          const routes=[['today','今日やること',['dashboard'],'#kpiOpenInquiries'],['inquiries','相談一覧',['inquiries'],'#inquiryTableBody'],['reservations','入庫予定',['reservations','customers'],'#reservationTableBody'],['opportunities','営業候補',['triggers','completed-sales','monthly-sales'],'#opportunityTableBody'],['followups','チャット候補',['message-templates','followup-candidates'],'#followupCandidatesTableBody'],['ownerSales','オーナー確認',['triggers','completed-sales','monthly-sales'],'#completedSalesTableBody'],['customers','顧客・車両',['customers'],'#customerTableBody'],['settings','店舗設定',['business-days','special-days'],'#businessDaysGrid'],['website','ホームページ・予約設定',['website-admin/bootstrap'],'#wb3DataStatus']];
+          const roles=[['customer','index-product-demo.html','',['public/shop-settings','public/calendar']],['member','member.html','?demo=1',['public/shop-settings']],['ipad','owner-ipad.html','?embed_demo=1',['shop-settings','dashboard']]];
+          const apiAllowed=new Set(['shop-settings','dashboard','inquiries','reservations','customers','followup-candidates','followup-actions','message-templates','triggers','completed-sales','monthly-sales','business-days','special-days','website-admin/bootstrap','public/site-bootstrap','public/shop-settings','public/calendar','public/services','public/notices','public/reservation-time-options','reservation-time-options']);
+          const assets=new Set(['dpro-tutorial-car-service.css','dpro-car-ui-r2.css','car-service-brushup-r1.css','dpro-car-ui-r2.js','car-service-brushup-r1.js','ksh-next-5-owner-estimate.js','ksh-next-8-followup-cockpit.js','dpro-tutorial-car-service.js','ksh-next-5-member-estimate.js','ksh-next-7-member-history.js','ksh-next-6-ipad-operations.js']);
+          const report={commit:process.env.GITHUB_SHA,checkedAt:new Date().toISOString(),files:{},tests:[],api:[],blocked:[],layout:[],pass:false};
+          const sha=b=>crypto.createHash('sha256').update(b).digest('hex'),save=()=>fs.writeFileSync(OUT+'/QA_RESULT.json',JSON.stringify(report,null,2));
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          async function check(name,fn){let t={name,pass:false};report.tests.push(t);try{await fn();t.pass=true;}catch(e){t.error=String(e.message).slice(0,2500);console.error('FAIL '+name+': '+t.error);}finally{save();}}
+          async function published(){assert.equal(sha(fs.readFileSync('dashboard.html')),candidate,'R9 candidate not checked out');for(let i=0;i<24;i++){let ok=true;for(const name of [...files,...assets]){const expected=sha(fs.readFileSync(name));try{const res=await fetch(BASE+name+'?r9qa='+Date.now(),{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)});const actual=sha(Buffer.from(await res.arrayBuffer()));report.files[name]={status:res.status,expected,actual};if(!res.ok||actual!==expected)ok=false;}catch(e){ok=false;report.files[name]={error:e.message};}}save();if(ok)return;await sleep(5000);}throw Error('Published HTML/JS/CSS do not match checkout');}
+          async function context(browser,width,file,query,label){const ctx=await browser.newContext({viewport:{width,height:width===390?844:1000},serviceWorkers:'block',permissions:[]});const seen=[],blocked=[],errors=[];const expectedUrl=BASE+file+query;
+            await ctx.route('**/*',async r=>{const req=r.request(),u=new URL(req.url()),method=req.method(),kind=req.resourceType();const note={test:label,method,origin:u.origin,path:u.pathname,kind};
+              if(u.origin===ORIGIN&&method==='GET'&&u.pathname.startsWith(ROOT)){
+                const name=u.pathname.slice(ROOT.length);
+                if((kind==='document'&&u.href===expectedUrl)||(kind!=='document'&&assets.has(name)))return r.continue();
+                if(name==='favicon.ico'){return r.abort();}
+              }
+              // The member page still contains the pre-existing external SDK script. Suppress it in QA; demo branch does not use LIFF.
+              if(file==='member.html'&&method==='GET'&&u.href==='https://static.line-scdn.net/liff/edge/2/sdk.js'&&kind==='script'){report.blocked.push({...note,expected:true,reason:'existing LINE SDK; deliberately not loaded in QA'});return r.abort();}
+              if(u.origin===new URL(ADAPTER).origin&&u.href.startsWith(ADAPTER+'/')){
+                const suffix=u.pathname.slice(new URL(ADAPTER).pathname.length),m=suffix.match(/^\/(wangan|ksh)\/api\/(.+)$/);
+                if(m&&apiAllowed.has(m[2])){
+                  const h=await req.allHeaders();
+                  if(method==='OPTIONS'&&h['access-control-request-method']==='GET'&&(h['access-control-request-headers']||'').toLowerCase().includes('x-dpro-demo'))return r.continue();
+                  if(method==='GET'&&h['x-dpro-demo']==='1'&&!h.authorization&&!h['x-line-id-token']&&!h.cookie){
+                    try{const upstream=await r.fetch({maxRedirects:0,timeout:15000,headers:{origin:ORIGIN,'x-dpro-demo':'1',accept:'application/json',...(h['content-type']?{'content-type':h['content-type']}: {})}});assert.equal(upstream.status(),200,'Demo API HTTP '+suffix);const data=await upstream.json();assert.equal(data.ok,true);assert.equal(data.fixtureOnly,true,'Non-fixture response rejected');assert.equal(data.environment,'demo');assert.equal(data.shop_code||data.shopCode,'dpro_car_service_public_demo');assert.equal(upstream.headers()['access-control-allow-origin'],ORIGIN);seen.push(m[2]);report.api.push({...note,status:200,fixtureOnly:true,environment:'demo'});return r.fulfill({response:upstream});}catch(e){blocked.push({...note,error:e.message});report.blocked.push({...note,error:e.message});return r.abort();}
+                  }
+                }
+              }
+              if(method==='GET'&&u.origin===ORIGIN&&u.pathname==='/favicon.ico')return r.abort();
+              blocked.push(note);report.blocked.push(note);return r.abort();
+            });
+            const p=await ctx.newPage();p.on('pageerror',e=>errors.push(e.message));return {ctx,p,seen,blocked,errors};
+          }
+          async function waitRead(seen,required){for(let i=0;i<80;i++){if(required.every(x=>seen.includes(x)))return;await sleep(250);}throw Error('Missing fixture reads: '+required.filter(x=>!seen.includes(x)).join(', '));}
+          async function open(p,file,query){const r=await p.goto(BASE+file+query,{waitUntil:'load',timeout:30000});assert.equal(r.status(),200);assert.equal(p.url(),BASE+file+query);assert.equal(sha(await r.body()),report.files[file].expected,'Browser document differs from checkout');}
+          async function layout(p,label){const x=await p.evaluate(()=>({viewport:innerWidth,document:document.documentElement.scrollWidth}));report.layout.push({test:label,...x,horizontalOverflow:x.document>x.viewport+1});}
+          async function owner(browser,width,key,title,needs,marker,query='?embed_demo=1&r9='+encodeURIComponent(key),label=width+' owner '+key){const {ctx,p,seen,blocked,errors}=await context(browser,width,'dashboard.html',query,label);try{await open(p,'dashboard.html',query);await p.locator('#embed-demo-banner').waitFor({state:'visible'});await p.locator('#section-'+key+'.active').waitFor({state:'visible',timeout:25000});await waitRead(seen,['shop-settings','dashboard',...needs]);await p.waitForFunction(()=>!document.querySelector('.loading')&&!document.querySelector('#alertBox.alert-error.show'),{},{timeout:12000});assert.equal(await p.locator('#pageTitle').innerText(),title);assert.equal(await p.locator('#nav-'+key).evaluate(el=>el.classList.contains('active')),true);assert.match(await p.locator('#dashboardShopName').innerText(),/架空DEMO/);assert.equal(await p.locator('#tokenInput').inputValue(),'1234');assert.equal(await p.evaluate(()=>localStorage.getItem('dpro_car_service_owner_session')),null);if(marker){await p.waitForFunction(sel=>{const e=document.querySelector(sel);return e&&e.textContent.trim()!==''&&e.textContent.trim()!=='-';},marker,{timeout:12000});}if(key==='settings'){assert.match(await p.locator('#settingShopName').inputValue(),/架空DEMO/);assert.ok(await p.locator('#shopSettingsSaveButton').isDisabled());}if(key==='website')assert.match(await p.locator('#wb3DbStatus').innerText(),/DEMO-FIXTURE-NO-DB/);await layout(p,label);assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);if(label.includes('owner'))await p.screenshot({path:OUT+'/'+width+'-'+key+'.png',fullPage:true,timeout:12000});}finally{await ctx.close();}}
+          async function role(browser,width,key,file,query,needs){const label=width+' role '+key,{ctx,p,seen,blocked,errors}=await context(browser,width,file,query,label);try{await open(p,file,query);await waitRead(seen,needs);if(key==='customer'){await p.locator('#embed-demo-banner').waitFor({state:'visible'});assert.match(await p.locator('#liffStatus').innerText(),/製品紹介デモ/);await p.locator('#step1').waitFor({state:'visible'});assert.match(await p.locator('#shopNameTitle').innerText(),/架空DEMO/);}if(key==='member'){await p.waitForFunction(()=>state.demo===true&&state.loading===false,{},{timeout:12000});assert.match(await p.locator('#alertArea').innerText(),/表示例/);assert.match(await p.locator('#app').innerText(),/登録車両/);}if(key==='ipad'){await p.locator('#embed-demo-banner').waitFor({state:'visible'});await p.locator('#section-today.active').waitFor({state:'visible'});assert.match(await p.locator('#ipadShopName').innerText(),/架空DEMO/);assert.equal(await p.locator('#tokenInput').inputValue(),'1234');}await layout(p,label);assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);await p.screenshot({path:OUT+'/'+width+'-'+key+'.png',fullPage:true,timeout:12000});}finally{await ctx.close();}}
+          async function main(){await check('published exact checkout files',published);if(!report.tests[0].pass)throw Error('Public deployment not ready; no browser QA run');const b=await chromium.launch({headless:true});try{for(const w of [1440,390]){for(const [key,title,needs,marker] of routes)await check(w+' owner '+key,()=>owner(b,w,key,title,needs,marker));for(const [key,file,q,needs] of roles)await check(w+' role '+key,()=>role(b,w,key,file,q,needs));}for(const query of ['?embed_demo=1&r9=__proto__','?embed_demo=1&r9=settings&r9=website','?embed_demo=1'])await check('fallback '+query,()=>owner(b,1440,'today','今日やること',['dashboard'],'#kpiOpenInquiries',query,'fallback '+query));await check('dashboard client write and external navigation lock',async()=>{const q='?embed_demo=1&r9=today',{ctx,p,seen,blocked,errors}=await context(b,1440,'dashboard.html',q,'client lock');try{await open(p,'dashboard.html',q);await waitRead(seen,['shop-settings','dashboard']);const x=await p.evaluate(async()=>{let opens=0;const original=window.open;window.open=()=>{opens++;return null;};try{const response=await window.fetch('https://r9-no-network.invalid/blocked',{method:'POST'});openLineManager();wb3OpenWebsite();return {status:response.status,opens};}finally{window.open=original;}});assert.deepEqual(x,{status:403,opens:0});assert.deepEqual(blocked,[]);assert.deepEqual(errors,[]);}finally{await ctx.close();}});}finally{await b.close();save();}report.pass=report.tests.every(x=>x.pass);save();console.log(`${report.tests.filter(x=>x.pass).length}/${report.tests.length} PASS; live static + isolated live fixture API; layout diagnostics=${report.layout.filter(x=>x.horizontalOverflow).length}`);if(!report.pass)process.exitCode=1;}
+          main().catch(e=>{console.error(e);save();process.exitCode=1});
+          NODE
+      - name: Upload QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: car-service-r9-live-evidence
+          path: car-service-r9-evidence/
+          if-no-files-found: warn
