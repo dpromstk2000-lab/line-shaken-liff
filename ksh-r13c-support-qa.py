@@ -1,6 +1,6 @@
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-import threading,http.server,functools,json,fitz,os
+import threading,http.server,functools,json,fitz,os,traceback
 root=Path(os.environ.get('GITHUB_WORKSPACE',Path.cwd()));out=Path(os.environ.get('KSH_QA_OUT','ksh-r13c-evidence'));out.mkdir(exist_ok=True)
 class H(http.server.SimpleHTTPRequestHandler):
  def log_message(self,*x):pass
@@ -8,7 +8,7 @@ base='https://ksh-qa.invalid/'
 reports=[];net=[];errors=[];pdfs=[];roles={'owner':'dashboard.html?embed_demo=1','ipad':'owner-ipad.html?embed_demo=1','booking':'index-product-demo.html','member':'member.html?demo=1'}
 def check(name,fn):
  try:fn();reports.append({'name':name,'pass':True});print('PASS',name,flush=True)
- except Exception as e:reports.append({'name':name,'pass':False,'error':str(e)[:1200]});print('FAIL',name,str(e)[:250],flush=True)
+ except Exception as e:reports.append({'name':name,'pass':False,'error':traceback.format_exc()[-5000:]});print('FAIL',name,(str(e) or traceback.format_exc().splitlines()[-3])[:900],flush=True)
  (out/'report.json').write_text(json.dumps({'mode':'Chromium with intercepted repository assets and fixture GET; no upstream network','tests':reports,'network':net,'pageerrors':errors,'pdfs':pdfs,'commit':os.environ.get('GITHUB_SHA','local')},ensure_ascii=False,indent=2))
 def route(r):
  u=r.request.url;m=r.request.method
@@ -38,10 +38,14 @@ with sync_playwright() as pw:
     if k=='owner' and (not e.is_visible() or (e.bounding_box() or {}).get('x',0)<0):p.locator('.mobile-menu').click()
     e.click();dlg=p.locator('dialog[open]');assert dlg.is_visible() and dlg.locator('a').count()==3
     if k=='owner':p.screenshot(path=str(out/f'popup-{w}.png'))
-    p.keyboard.press('Escape');assert not dlg.count();assert p.evaluate('document.activeElement.id')=='kshSupportSidebar'
+    p.keyboard.press('Escape');dlg.wait_for(state='detached');p.wait_for_function("document.activeElement.matches('.mobile-menu')" if k=='owner' and w<=980 else "document.activeElement.id==='kshSupportSidebar'");
+    if k=='owner' and w<=980: p.wait_for_function("!document.querySelector('#sidebar').classList.contains('open')")
     for i in [0,2]:
      with p.expect_popup() as pop:cards.nth(i).click()
-     t=pop.value;t.wait_for_load_state('domcontentloaded');assert f'role={k}' in t.url;assert t.evaluate('window.opener===null');t.locator('#return').click();
+     t=pop.value;t.wait_for_load_state('domcontentloaded');assert f'role={k}' in t.url;assert t.evaluate('window.opener===null');
+     try:t.locator('#return').click(no_wait_after=True)
+     except Exception:
+      if not t.is_closed():raise
      if not t.is_closed():t.wait_for_event('close',timeout=2000)
     assert p.url==base+url
    check(f'{w} {k} cards/modal/two popups',entry)
@@ -70,15 +74,16 @@ with sync_playwright() as pw:
    check(f'{w} {k} guide all topics/FAQ',guide)
   if w in (390,320):
    def touch():
-    p.goto(base+roles['owner']);p.locator('#embed-demo-banner').wait_for();p.locator('#kshSupportDashboard [data-support=tutorial]').click();card=p.locator('.dpt-card');card.wait_for(timeout=9000);h=card.locator('.dpt-handle').bounding_box();before=card.bounding_box();cdp=c.new_cdp_session(p);x=h['x']+h['width']/2;y=h['y']+h['height']/2;dy=-35 if before['y']>80 else 35;cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y+dy}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});after=card.bounding_box();assert abs(before['y']-after['y'])>5;card.locator('[data-close]').click();assert not card.count()
+    p.goto(base+roles['owner']);p.locator('#embed-demo-banner').wait_for();p.locator('#kshSupportDashboard [data-support=tutorial]').click();card=p.locator('.dpt-card');card.wait_for(timeout=9000);h=card.locator('.dpt-handle').bounding_box();before=card.bounding_box();cdp=c.new_cdp_session(p);x=h['x']+h['width']/2;y=h['y']+h['height']/2;dy=-70 if before['y']>90 else 70;cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y+dy}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});p.wait_for_timeout(150);after=card.bounding_box();assert abs(before['y']-after['y'])>5,(before,after);card.locator('[data-close]').click();assert not card.count()
    check(f'{w} actual browser touch drag',touch)
   c.close()
- c=setup(b,1440);p=c.new_page();p.set_default_timeout(3000)
+ c=setup(b,1440);c.add_init_script("Object.defineProperty(window,'print',{configurable:true,writable:true,value:()=>{window.__printed=(window.__printed||0)+1}})");p=c.new_page();p.set_default_timeout(3000)
  for k in roles:
   for i,kind in enumerate(['quick','detail']):
    def manual():
-    p.goto(base+'ksh-support-print.html?role='+k);p.locator(f'[data-role={k}].print-choice button').nth(i).click();p.evaluate('window.print=()=>{window.__printed=(window.__printed||0)+1}');p.locator('#print').click();assert p.evaluate('window.__printed')==1;file=out/f'{k}-{kind}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=True);doc=fitz.open(file);assert len(doc)>0;assert kind!='quick' or len(doc)==1,len(doc);assert all(abs(pg.rect.width-595)<3 and abs(pg.rect.height-842)<3 and len(pg.get_text().strip())>30 for pg in doc);txt=''.join(pg.get_text() for pg in doc);assert '印刷・PDF保存' not in txt;pdfs.append({'role':k,'kind':kind,'pages':len(doc),'text_chars':len(txt)})
+    p.goto(base+'ksh-support-print.html?role='+k);p.locator(f'[data-role={k}].print-choice button').nth(i).click();p.locator('#print').click();file=out/f'{k}-{kind}.pdf';p.pdf(path=str(file),prefer_css_page_size=True,print_background=True);doc=fitz.open(file);assert len(doc)>0,'empty PDF';assert kind!='quick' or len(doc)==1,('quick pages',len(doc));assert all(abs(pg.rect.width-595)<3 and abs(pg.rect.height-842)<3 and len(pg.get_text().strip())>30 for pg in doc),[(pg.rect.width,pg.rect.height,len(pg.get_text().strip())) for pg in doc];txt=''.join(pg.get_text() for pg in doc);assert '印刷・PDF保存' not in txt,'print controls leaked';pdfs.append({'role':k,'kind':kind,'pages':len(doc),'text_chars':len(txt)})
     for n,pg in enumerate(doc):pg.get_pixmap(matrix=fitz.Matrix(.9,.9)).save(out/f'{k}-{kind}-{n+1}.png')
+    assert p.evaluate('window.__printed')==1,('print handler calls',p.evaluate('window.__printed'))
    check(f'{k} {kind} print click + PDF',manual)
  def negative_gate():
   p.goto(base+roles['owner']);p.locator('#embed-demo-banner').wait_for();p.route('**/api/shop-settings',lambda r:r.fulfill(status=200,json={'ok':True,'fixtureOnly':False},headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'}));p.locator('#kshSupportDashboard [data-support=tutorial]').click();p.locator('#kshTutorialStatus').wait_for(timeout=10000);assert not p.locator('.dpt-card').count()
