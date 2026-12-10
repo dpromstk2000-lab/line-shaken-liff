@@ -43,17 +43,24 @@ with sync_playwright() as pw:
     for i in [0,2]:
      with p.expect_popup() as pop:cards.nth(i).click()
      t=pop.value;t.wait_for_load_state('domcontentloaded');assert f'role={k}' in t.url;assert t.evaluate('window.opener===null');
-     try:t.locator('#return').click(no_wait_after=True)
-     except Exception:
-      if not t.is_closed():raise
-     if not t.is_closed():t.wait_for_event('close',timeout=2000)
+     # Register the close listener before click. Do not mistake a racing close for a timeout.
+     t.locator('#return').filter(has_text='このタブを閉じる').wait_for(state='visible')
+     with t.expect_event('close',timeout=6000):
+      try:t.locator('#return').click(no_wait_after=True)
+      except Exception:
+       if not t.is_closed():raise
+     assert t.is_closed(), 'child tab did not close'
+     assert not p.is_closed(), 'original business tab closed' 
     assert p.url==base+url
    check(f'{w} {k} cards/modal/two popups',entry)
   for k,url in list(roles.items())[:2]:
    def tour():
     p.goto(base+url,wait_until='load');p.locator('#embed-demo-banner').wait_for();p.locator('#kshSupportDashboard [data-support=tutorial]').click();card=p.locator('.dpt-card');card.wait_for(timeout=9000);count=p.evaluate('DPROCarServiceTutorial.stepCount')
     for i in range(count):
-     assert card.locator('.dpt-step').inner_text()==f'STEP {i+1} / {count}';r=card.bounding_box();h=p.locator('.dpt-highlight').bounding_box();assert h,f'missing target {i}'
+     assert card.locator('.dpt-step').inner_text()==f'STEP {i+1} / {count}'
+     # Require settled geometry after the application's asynchronous rendering; still assert non-overlap.
+     p.wait_for_function('''async () => { const c=document.querySelector('.dpt-card'), h=document.querySelector('.dpt-highlight'); if(!c||!h||h.hidden)return false; const measure=()=>[c,h].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}); const a=measure(); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); const b=measure();return a.every((x,i)=>x.every((v,j)=>Math.abs(v-b[i][j])<0.5)); }''',timeout=4000)
+     r=card.bounding_box();h=p.locator('.dpt-highlight').bounding_box();assert h,f'missing target {i}'
      assert r['x']>=0 and r['y']>=0 and r['x']+r['width']<=w+1 and r['y']+r['height']<=p.viewport_size['height']+1,(i,r)
      assert r['x']+r['width']<=h['x']+1 or h['x']+h['width']<=r['x']+1 or r['y']+r['height']<=h['y']+1 or h['y']+h['height']<=r['y']+1,(i,r,h)
      if i==0:p.screenshot(path=str(out/f'tour-{k}-{w}.png'))
