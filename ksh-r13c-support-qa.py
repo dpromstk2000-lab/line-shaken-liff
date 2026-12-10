@@ -29,8 +29,13 @@ def setup(b,w):
  c=b.new_context(viewport={'width':w,'height':900 if w>=768 else 740},has_touch=w<768,service_workers='block');c.route('**/*',route);c.on('page',lambda p:p.on('pageerror',lambda e:errors.append(str(e)[:300])));return c
 def open_support(p,k):
  e=p.locator('#kshSupportSidebar')
- if k=='owner' and (not e.is_visible() or (e.bounding_box() or {}).get('x',0)<0):p.locator('.mobile-menu').click()
- e.click();dlg=p.locator('.ksh-support-r13-dialog[open]');assert dlg.is_visible() and dlg.locator('a').count()==3
+ if k=='owner' and p.evaluate("matchMedia('(max-width: 980px)').matches"):
+  # The closing transition can leave a positive x momentarily even when the menu is closed.
+  # Use actual menu state, then require the visible, fully opened geometry before clicking.
+  if not p.locator('#sidebar').evaluate("e=>e.classList.contains('open')"):
+   p.locator('.mobile-menu').click()
+  p.wait_for_function("""()=>{const s=document.querySelector('#sidebar');return s.classList.contains('open')&&Math.abs(s.getBoundingClientRect().left)<1;}""",timeout=4000)
+ e.scroll_into_view_if_needed();e.click();dlg=p.locator('.ksh-support-r13-dialog[open]');dlg.wait_for(state='visible');assert dlg.locator('a').count()==3
  return dlg
 
 def start_tour(p,k):
@@ -103,7 +108,11 @@ with sync_playwright() as pw:
     p.goto(base+roles['owner']);p.locator('#embed-demo-banner').wait_for();start_tour(p,'owner');card=p.locator('.dpt-card');card.wait_for(timeout=9000);h=card.locator('.dpt-handle').bounding_box();before=card.bounding_box();cdp=c.new_cdp_session(p);x=h['x']+h['width']/2;y=h['y']+h['height']/2;dy=-70 if before['y']>90 else 70;cdp.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y+dy}]});cdp.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]});p.wait_for_timeout(150);after=card.bounding_box();assert abs(before['y']-after['y'])>5,(before,after);card.locator('[data-close]').click();assert not card.count()
    check(f'{w} actual browser touch drag',touch)
   def legacy_link():
-   p.goto(base+roles['owner']+'#dpro-tutorial-guide-center-entry',wait_until='load');dlg=p.locator('.ksh-support-r13-dialog[open]');assert dlg.is_visible() and dlg.locator('a').count()==3;assert p.locator('#kshSupportDashboard').count()==0;p.keyboard.press('Escape');dlg.wait_for(state='detached')
+   def assert_legacy_modal():
+    dlg=p.locator('.ksh-support-r13-dialog[open]');dlg.wait_for(state='visible',timeout=4000);assert dlg.locator('a').count()==3;assert p.locator('#kshSupportDashboard').count()==0;p.keyboard.press('Escape');dlg.wait_for(state='detached')
+   # Check same-document fragment navigation as well as a fresh document with the legacy hash.
+   p.goto(base+roles['owner'],wait_until='load');p.locator('#kshSupportSidebar').wait_for(state='attached');p.goto(base+roles['owner']+'#dpro-tutorial-guide-center-entry',wait_until='load');assert_legacy_modal()
+   p.reload(wait_until='load');assert_legacy_modal()
   check(f'{w} owner legacy guide URL opens modal only',legacy_link)
   c.close()
  c=setup(b,1440);c.add_init_script("Object.defineProperty(window,'print',{configurable:true,writable:true,value:()=>{window.__printed=(window.__printed||0)+1}})");p=c.new_page();p.set_default_timeout(3000)
