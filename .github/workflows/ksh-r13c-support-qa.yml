@@ -1,0 +1,49 @@
+name: KSH R13C isolated operation support QA
+on:
+  pull_request:
+    paths:
+      - 'ksh-support-*'
+      - 'ksh-operation-guide-r13c.html'
+      - 'ksh-r13c-support-qa.py'
+      - 'dpro-tutorial-car-service.*'
+      - 'dashboard.html'
+      - 'owner-ipad.html'
+      - 'member.html'
+      - 'index.html'
+      - 'index-product-demo.html'
+      - '.github/workflows/ksh-r13c-support-qa.yml'
+  push:
+    branches: ['ksh-r13c-qa']
+    paths: ['ksh-*', 'dashboard.html', 'owner-ipad.html', 'member.html', 'index*.html', 'dpro-tutorial-car-service.*', '.github/workflows/ksh-r13c-support-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies and Japanese fonts
+        run: |
+          python -m pip install playwright==1.55.0 pymupdf==1.26.4
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Syntax and read-only isolated browser QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in ksh-support-*.js dpro-tutorial-car-service.js; do node --check "$f"; done
+          python -m py_compile ksh-r13c-support-qa.py
+          mkdir -p ksh-r13c-evidence
+          git rev-parse HEAD > ksh-r13c-evidence/COMMIT.txt
+          python ksh-r13c-support-qa.py 2>&1 | tee ksh-r13c-evidence/QA_LOG.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ksh-r13c-isolated-evidence
+          path: ksh-r13c-evidence/
+          if-no-files-found: warn
