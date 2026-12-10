@@ -33,7 +33,9 @@ jobs:
           python -m playwright install --with-deps chromium
           sudo apt-get install -y fonts-noto-cjk
       - name: Syntax and read-only isolated browser QA
+        shell: bash
         run: |
+          set -euo pipefail
           for f in ksh-support-*.js dpro-tutorial-car-service.js; do node --check "$f"; done
           python -m py_compile ksh-r13c-support-qa.py
           mkdir -p ksh-r13c-evidence
